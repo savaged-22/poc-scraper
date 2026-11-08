@@ -183,18 +183,29 @@ sudo docker compose up -d
 /home/savaged22/tools/tools_env/bin/uvicorn app.main:app --host 0.0.0.0 --port 8300
 ```
 
-### 1. Scrapear una URL Directa (Hilo o Post)
+### 1. Scrapeo Directo e Inmediato (Pruebas Rápidas / Síncrono)
+Ejecuta el adaptador directamente y retorna los posts y metadatos extraídos de inmediato en la respuesta HTTP:
+```bash
+curl -X POST http://localhost:8300/scrape/direct \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://hard-tm.com/threads/201369/",
+    "save_to_db": true
+  }'
+```
+
+### 2. Scrapear en Segundo Plano por URL (Asíncrono con Cola y Workers)
+Encola el trabajo en la cola de workers con control de concurrencia y reintentos:
 ```bash
 curl -X POST http://localhost:8300/scrape/url \
   -H "Content-Type: application/json" \
   -d '{
-    "url": "https://niflheim.top/threads/1-1k-good-validity-mails-access-corps.185945/",
-    "portal": "niflheim"
+    "url": "https://niflheim.top/threads/1-1k-good-validity-mails-access-corps.185945/"
   }'
 ```
-*Respuesta:* Retorna el `search_id` del trabajo en segundo plano.
+*Respuesta:* Retorna el `search_id` del trabajo encolado.
 
-### 2. Scrapear un Hilo por ID
+### 3. Scrapear un Hilo por ID
 ```bash
 curl -X POST http://localhost:8300/scrape/thread \
   -H "Content-Type: application/json" \
@@ -204,35 +215,57 @@ curl -X POST http://localhost:8300/scrape/thread \
   }'
 ```
 
-### 3. Búsqueda por Palabra Clave
+### 4. Búsqueda por Palabra Clave
 ```bash
 curl -X POST http://localhost:8300/search \
   -H "Content-Type: application/json" \
   -d '{
     "query": "mail:pass combo",
-    "portals": ["niflheim"]
+    "portals": ["niflheim", "hard_tm"]
   }'
 ```
 
-### 4. Consultar Estado y Resultados
+### 5. Consultar Estado y Resultados del Trabajo Encolado
 ```bash
 # Estado general del trabajo:
 curl http://localhost:8300/search/<search_id>
 
-# Detalle y datos extraídos de una tarea:
+# Detalle y datos extraídos de una tarea individual:
 curl http://localhost:8300/task/<search_id>:niflheim
 ```
 
-### 5. Ver Portales Registrados y Límites
+### 6. Ver Estado de Sesión y Cookies de un Portal
+Verifica si el adaptador tiene cookies cargadas, cuántas y cuántos documentos hay en su base de datos:
+```bash
+curl http://localhost:8300/portals/hard_tm/status
+curl http://localhost:8300/portals/niflheim/status
+```
+
+### 7. Consultar el Dataset Persistido en MongoDB
+Consulta directamente los documentos extraídos para cualquier portal con paginación:
+```bash
+# Listar documentos guardados:
+curl "http://localhost:8300/dataset/hard_tm?limit=10&skip=0"
+
+# Estadísticas de la colección:
+curl http://localhost:8300/dataset/hard_tm/stats
+```
+
+### 8. Ver Portales Registrados y Límites
 ```bash
 curl http://localhost:8300/portals
 ```
 
-### 6. Diagnóstico y Salud del Sistema
+### 9. Diagnóstico y Salud del Sistema
 ```bash
 curl http://localhost:8300/health
 ```
 Retorna el estado de workers, cola activa, portales conectados y conexión a MongoDB.
+
+### 10. Métricas de Rendimiento y Rendición de Tareas
+```bash
+curl http://localhost:8300/metrics
+```
 
 ---
 
@@ -295,4 +328,84 @@ curl -X POST http://localhost:8300/scrape/url \
   }'
 ```
 *(El sistema detecta automáticamente que el dominio `cracked.st` corresponde al adaptador `cracked_st`)*.
+
+---
+
+## 8. Sesiones Activas y Detección Automática de Cookies
+
+Se agregaron y normalizaron las cookies activas en `secrets/cookies/` para múltiples foros:
+* `cookies-niflheim-top.txt` / `niflheim.txt`: Sesión activa para **Niflheim** (`xf_user`, `xf_session`, `cf_clearance`). Verificado live con status 200 y `data-logged-in: true`.
+* `cookies-cracked-st.txt` / `cracked_st.txt`: Sesión activa para **Cracked.st** (`mybbuser`, `sid`, tokens `__ddg*`). Verificado live con evasión de DDoS-Guard y 8 posts extraídos.
+* `cookies-hard-tm-com.txt` / `hard_tm.json` / `hard_tm.txt`: Sesión activa para **Hard-TM** (`xf_user`, `xf_session`, `xf_csrf`, `bsmad2_*`). Verificado live con status 200, sesión autenticada como `S3xD4ugsExt4si` y extracción exitosa de combolists y leaks hacia `portal_hard_tm`.
+* `cookies-craxpro-st.txt` / `craxpro_st.txt`: Sesión XenForo para **Craxpro**.
+* `cookies-darknetarmy-st.txt` / `darknetarmy_st.txt`: Sesión XenForo 2 para **DarkNetArmy**.
+
+### Carga Flexible en `CookieManager`
+El gestor `CookieManager` ([`app/security.py`](app/security.py)) fue optimizado para:
+1. Localizar la carpeta `secrets/cookies/` de forma independiente al directorio de trabajo desde donde se invoque el comando o proceso.
+2. Reconocer patrones dinámicos en los nombres de archivo (`cookies-<portal>-<tld>.txt`, `<portal>.txt`, `cookies_<portal>.txt`) sin necesidad de renombrarlos manualmente.
+
+---
+
+## 9. Nuevo Portal Integrado: DarkNetArmy (`darknetarmy_st`)
+
+Se integró el adaptador para el foro **DarkNetArmy** ([`app/adapters/darknetarmy.py`](app/adapters/darknetarmy.py)), basado en **XenForo 2 con prefijo de cookies `xf2_`**:
+
+1. **Autenticación con Cookies de Sesión (`xf2_user`, `xf2_session`, `xf2_csrf`)**:
+   - Consume automáticamente las cookies almacenadas en `secrets/cookies/darknetarmy_st.txt`.
+   - Se validó la autenticación en vivo en el hilo solicitado (`data-logged-in: true`, usuario: `S3xD4ugsExt4si`).
+2. **Extracción Forense de Publicaciones y Enlaces de Descarga**:
+   - Parsea cada mensaje (`article.message`) extrayendo autor (`SUB-ZER0`), UID (`123157`), fechas precisas y contenido limpio.
+   - Extrae enlaces de descarga externos (como `https://anonfilesnew.com/s/...`), filtrando las acciones internas del foro (`/bookmark`, `/report`, etc.).
+   - Clasifica y etiqueta automáticamente indicadores de inteligencia de amenazas (`mentions_database: True`, `mentions_data_leak: True`).
+3. **Persistencia en MongoDB**:
+   - Almacena automáticamente los registros en la colección dedicada:
+     ```text
+     db.portal_darknetarmy_st
+     ```
+     con `upsert` por identificador de post (`post_id`) y URL.
+
+#### Ejemplo de invocación para DarkNetArmy:
+```bash
+# Prueba inmediata directa:
+curl -X POST http://localhost:8300/scrape/direct \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://darknetarmy.st/threads/database-france-cigarette-electronique-toulouse-fr-repost.210711/",
+    "save_to_db": true
+  }'
+
+# Ver estado de sesión y cookies:
+curl http://localhost:8300/portals/darknetarmy_st/status
+```
+
+---
+
+## 10. Enriquecimiento y Extracción No Destructiva de Posts
+
+Tras revisar las extracciones frente a la estructura visual de los foros (como en hilos de bases de datos y combolists en `darknetarmy.st` y `hard-tm.com`), se detectó que el aplanamiento de espacios (`re.sub(r"\s+", " ", ...)`) destruía la estructura tabular de las muestras y omitía bloques de datos cruciales para la investigación de amenazas.
+
+Se estandarizó la extracción en todos los adaptadores (`darknetarmy_st`, `hard_tm`, `cracked_st`, `niflheim`):
+
+1. **Preservación de Saltos de Línea en `content_text` y `content`**:
+   - Se utiliza `soup.get_text("\n", strip=True)` para mantener la estructura de líneas, columnas CSV, tablas y parámetros del post original.
+2. **Extracción Estructurada de Bloques de Código (`code_blocks`)**:
+   - Se extraen de forma dedicada los bloques `<pre>`, `<code>`, `.bbCodeBlock--code .bbCodeCode` y MyBB `.codeblock`.
+   - Permite capturar las muestras íntegras de dumps de bases de datos (ej. CSV de clientes, hashes, esquemas de tablas) sin perder indentación ni formato.
+3. **Enlaces Ricos con Texto de Anclaje (`rich_links`)**:
+   - Además de almacenar URLs crudas en `links`, se almacena una lista `rich_links`:
+     ```json
+     [
+       {
+         "url": "https://anonfilesnew.com/s/ei3gRlNgMtU",
+         "text": "cigarette-electronique-toulouse.fr.rar - AnonFiles"
+       }
+     ]
+     ```
+     permitiendo conocer el nombre del archivo y el servicio de almacenamiento (AnonFiles, Mega, etc.).
+4. **Perfil y Métricas de Reputación del Autor (`author_banners`, `author_stats`, `is_thread_author`)**:
+   - `author_banners`: Insignias como `["Infinity Member", "Golden Member"]` o `["Топ #11"]`.
+   - `author_stats`: Métricas de confianza (`joined`, `messages`, `reaction_score`, `points`, `регистрация`, `лайки`).
+   - `is_thread_author`: Indicador booleano que identifica al autor del hilo u OP mediante atributos XenForo/MyBB.
+
 

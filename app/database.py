@@ -144,6 +144,71 @@ class MongoRepository:
 
         return {"status": "disconnected"}
 
+    async def get_items(
+        self, portal: str, limit: int = 50, skip: int = 0
+    ) -> list[dict[str, Any]]:
+        """
+        Consulta los documentos guardados en MongoDB para un portal dado.
+        """
+        if not self.enabled:
+            return []
+
+        self._init_client()
+        collection_name = f"portal_{portal.lower().strip()}"
+
+        try:
+            if self._async_client:
+                db = self._async_client[settings.mongo_db_name]
+                cursor = (
+                    db[collection_name]
+                    .find({}, {"_id": 0})
+                    .sort("scraped_at", -1)
+                    .skip(skip)
+                    .limit(limit)
+                )
+                return await cursor.to_list(length=limit)
+            elif self._sync_client:
+                def _fetch():
+                    db = self._sync_client[settings.mongo_db_name]
+                    cursor = (
+                        db[collection_name]
+                        .find({}, {"_id": 0})
+                        .sort("scraped_at", -1)
+                        .skip(skip)
+                        .limit(limit)
+                    )
+                    return list(cursor)
+
+                return await asyncio.to_thread(_fetch)
+        except Exception as exc:
+            logger.error(f"Error consultando items en MongoDB ({collection_name}): {exc}")
+            return []
+
+        return []
+
+    async def count_items(self, portal: str) -> int:
+        """
+        Retorna la cantidad total de documentos en la colección del portal.
+        """
+        if not self.enabled:
+            return 0
+
+        self._init_client()
+        collection_name = f"portal_{portal.lower().strip()}"
+
+        try:
+            if self._async_client:
+                db = self._async_client[settings.mongo_db_name]
+                return await db[collection_name].count_documents({})
+            elif self._sync_client:
+                db = self._sync_client[settings.mongo_db_name]
+                return await asyncio.to_thread(db[collection_name].count_documents, {})
+        except Exception as exc:
+            logger.error(f"Error contando items en MongoDB ({collection_name}): {exc}")
+            return 0
+
+        return 0
+
 
 # Instancia global del repositorio
 mongo_repo = MongoRepository()

@@ -128,19 +128,35 @@ class CookieManager:
                 logger.info(f"Cargando cookies para '{portal_clean}' desde {path}")
                 return cls.parse_raw_content(path.read_text(encoding="utf-8", errors="ignore"))
 
-        # Directorio base
-        root = Path(base_dir) if base_dir else Path.cwd()
+        # Directorio base (determinado relativo a la aplicación o configurable)
+        root = Path(base_dir) if base_dir else Path(__file__).resolve().parent.parent
+        cookies_dir = root / "secrets" / "cookies"
 
         # 3. Rutas estándar en secrets/
         candidate_paths = [
-            root / "secrets" / "cookies" / f"{portal_clean}.txt",
-            root / "secrets" / "cookies" / f"{portal_clean}.cookies",
+            cookies_dir / f"{portal_clean}.json",
+            cookies_dir / f"{portal_clean}.txt",
+            cookies_dir / f"{portal_clean}.cookies",
+            cookies_dir / f"cookies-{portal_clean}.json",
+            cookies_dir / f"cookies-{portal_clean}.txt",
+            cookies_dir / f"cookies_{portal_clean}.json",
+            cookies_dir / f"cookies_{portal_clean}.txt",
+            root / "secrets" / f"{portal_clean}.json",
             root / "secrets" / f"{portal_clean}.txt",
             root / f"{portal_clean}_cookies.txt",
         ]
 
         if portal_clean == "niflheim":
             candidate_paths.append(root / "cookies.txt")
+
+        # Búsqueda dinámica en secrets/cookies/ por coincidencias de prefijo o dominio (ej. cookies-hard-tm-com.txt)
+        if cookies_dir.exists() and cookies_dir.is_dir():
+            target_key = portal_clean.replace("_", "-")
+            for file_path in sorted(list(cookies_dir.glob("*.json")) + list(cookies_dir.glob("*.txt"))):
+                file_stem = file_path.stem.lower().replace("_", "-")
+                if target_key in file_stem:
+                    if file_path not in candidate_paths:
+                        candidate_paths.append(file_path)
 
         for path in candidate_paths:
             if path.exists() and path.is_file():

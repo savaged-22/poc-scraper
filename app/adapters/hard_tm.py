@@ -6,7 +6,11 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
-from dateutil import parser as date_parser
+
+try:
+    from dateutil import parser as date_parser
+except ImportError:
+    date_parser = None
 
 from ..models import ScrapedItem
 from ..security import CookieManager
@@ -201,8 +205,30 @@ class HardTmAdapter(BasePortalAdapter):
             title_el = post.select_one(".userTitle")
             autor_title = title_el.get_text(" ", strip=True) if title_el else None
 
-            banner_el = post.select_one(".userBanner")
-            autor_banner = banner_el.get_text(" ", strip=True) if banner_el else None
+            user_cell = post.select_one(".message-cell--user")
+            banners = []
+            user_stats = {}
+            if user_cell:
+                for b in user_cell.select(".userBanner, .message-userBanner"):
+                    btxt = b.get_text(strip=True)
+                    if btxt and btxt not in banners:
+                        banners.append(btxt)
+
+                for dl in user_cell.select("dl.pairs"):
+                    dt = dl.find("dt")
+                    dd = dl.find("dd")
+                    if dt and dd:
+                        key = dt.get_text(strip=True).lower().replace(" ", "_")
+                        user_stats[key] = dd.get_text(strip=True)
+
+            attribution = post.select_one(".message-attribution")
+            attr_text = attribution.get_text(" ", strip=True).lower() if attribution else ""
+            is_thread_author = bool(
+                post.select_one(".message-attribution-user--author, .is-author, .badge--highlighted")
+                or "thread author" in attr_text
+                or "автор темы" in attr_text
+                or (idx == 0)
+            )
 
             # Fecha de publicación
             fecha_dt = None
@@ -210,7 +236,10 @@ class HardTmAdapter(BasePortalAdapter):
             if fecha_element:
                 if fecha_str := fecha_element.get("datetime"):
                     try:
-                        fecha_dt = date_parser.parse(fecha_str)
+                        if date_parser:
+                            fecha_dt = date_parser.parse(fecha_str)
+                        else:
+                            fecha_dt = datetime.fromisoformat(fecha_str.replace("Z", "+00:00"))
                     except Exception:
                         pass
                 elif ts := fecha_element.get("data-time"):
@@ -231,6 +260,23 @@ class HardTmAdapter(BasePortalAdapter):
                 if attr_main:
                     numero_post = attr_main.get_text(" ", strip=True)
 
+            # Bloques de Código dedicados (muestras de bases de datos, dumps, ejemplos)
+            code_blocks = []
+            for cb in post.select(".bbCodeBlock--code"):
+                code_el = cb.select_one(".bbCodeCode") or cb.select_one("pre, code")
+                if code_el:
+                    c_txt = code_el.get_text().strip()
+                    if c_txt and c_txt not in code_blocks:
+                        code_blocks.append(c_txt)
+
+            # Citas
+            quotes = []
+            for qb in post.select(".bbCodeBlock--quote"):
+                q_el = qb.select_one(".bbCodeBlock-content") or qb
+                q_txt = q_el.get_text().strip()
+                if q_txt and q_txt not in quotes:
+                    quotes.append(q_txt)
+
             # Contenido (cuerpo y firma)
             cuerpo = post.select_one(".message-body") or post.select_one(".message-cell--main")
             firma = post.select_one(".message-signature, aside.message-signature")
@@ -245,21 +291,32 @@ class HardTmAdapter(BasePortalAdapter):
             for elemento in raw_soup.select("script, style, noscript"):
                 elemento.decompose()
 
-            raw_texto = raw_soup.get_text("\n", strip=False)
-            texto_normalizado = re.sub(r"\s+", " ", raw_soup.get_text(" ", strip=True)).strip()
+            # Texto preservando saltos de línea para dumps, tablas y URLs
+            clean_multiline_text = raw_soup.get_text("\n", strip=True)
+            texto_normalizado = re.sub(r"\s+", " ", clean_multiline_text).strip()
 
-            # Enlaces
+            # Enlaces descubiertos (con resolución de proxy/redirección base64)
             enlaces_vistos = []
+            rich_links = []
             for a in raw_soup.find_all("a", href=True):
-                resuelto = self.resolver_enlace(a["href"], final_url)
+                href = a["href"].strip()
+                txt = a.get_text(strip=True)
+                if not href or href.startswith(("javascript:", "#")):
+                    continue
+                if any(p in href for p in ["/bookmark", "/report", "/warn", "/history", "/reaction"]):
+                    continue
+
+                resuelto = self.resolver_enlace(href, final_url)
                 if resuelto and resuelto not in enlaces_vistos:
                     enlaces_vistos.append(resuelto)
+                    rich_links.append({"url": resuelto, "text": txt or None})
 
             url_regex = r'https?://[^\s<>"]+|www\.[^\s<>"]+'
-            for url_txt in re.findall(url_regex, raw_texto):
+            for url_txt in re.findall(url_regex, clean_multiline_text):
                 resuelto = self.resolver_enlace(url_txt.strip(), final_url)
                 if resuelto and resuelto not in enlaces_vistos:
                     enlaces_vistos.append(resuelto)
+                    rich_links.append({"url": resuelto, "text": None})
 
             # Indicadores de amenaza / Cyber Threat Intel
             contexto_busqueda = " ".join(
@@ -327,11 +384,12 @@ class HardTmAdapter(BasePortalAdapter):
                 category=" > ".join(categories) if categories else None,
                 thread_id=thread_id,
                 post_id=post_id,
-                content_text=texto_normalizado,
-                content=texto_normalizado,
+                content_text=clean_multiline_text,
+                content=clean_multiline_text,
                 content_html=html_post,
                 metadata={
                     "is_op": (idx == 0),
+                    "is_thread_author": is_thread_author,
                     "post_number": numero_post,
                     "is_logged_in": is_logged_in,
                     "logged_in_user": logged_in_user,
@@ -342,14 +400,16 @@ class HardTmAdapter(BasePortalAdapter):
                     "author_id": autor_id,
                     "author_url": autor_url,
                     "author_title": autor_title,
-                    "author_banner": autor_banner,
+                    "author_banners": banners,
+                    "author_stats": user_stats,
+                    "code_blocks": code_blocks,
+                    "quotes": quotes,
                     "has_hidden_content": has_hidden_content,
-                    "raw_text": raw_texto,
-                    "text_length": len(texto_normalizado),
-                    "word_count": len(texto_normalizado.split()),
-                    "link_count": len(enlaces_vistos),
-                    "has_links": bool(enlaces_vistos),
+                    "rich_links": rich_links,
                     "links": enlaces_vistos,
+                    "link_count": len(enlaces_vistos),
+                    "text_length": len(clean_multiline_text),
+                    "word_count": len(clean_multiline_text.split()),
                     "mentions_telegram": mentions_telegram,
                     "mentions_email": mentions_email,
                     "mentions_database": mentions_database,

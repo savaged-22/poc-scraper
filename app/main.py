@@ -7,6 +7,7 @@ from .adapters import registry
 from .config import settings
 from .database import mongo_repo
 from .models import (
+    DirectScrapeRequest,
     ScrapeThreadRequest,
     ScrapeUrlRequest,
     ScrapingTask,
@@ -16,6 +17,7 @@ from .models import (
 from .orchestrator import Orchestrator
 from .queue import TaskQueue
 from .scraper import RealScraper
+from .security import CookieManager
 from .worker import WorkerManager
 
 logging.basicConfig(
@@ -143,6 +145,125 @@ async def get_task(task_id: str):
     if task is None:
         raise HTTPException(status_code=404, detail="Tarea no encontrada")
     return task
+
+
+@app.post(
+    "/scrape/direct",
+    summary="Scrapeo directo e inmediato (síncrono, ideal para pruebas rápidas y depuración)",
+)
+async def scrape_direct(request: DirectScrapeRequest):
+    """
+    Ejecuta el adaptador directamente y retorna los datos extraídos de inmediato
+    sin pasar por la cola de workers.
+    """
+    portal = request.portal
+    if not portal and request.url:
+        portal = registry.detect_portal_by_url(request.url)
+
+    if not portal:
+        raise HTTPException(
+            status_code=400,
+            detail="No se pudo determinar el portal. Especifique 'portal' o use una URL reconocida.",
+        )
+
+    adapter = registry.get(portal)
+    if not adapter:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No hay adaptador configurado para el portal: '{portal}'. Disponibles: {registry.list_portals()}",
+        )
+
+    try:
+        if request.url:
+            items = await adapter.scrape_url(request.url)
+        elif request.thread_id:
+            items = await adapter.scrape_thread(request.thread_id)
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="Debe proporcionar al menos 'url' o 'thread_id'.",
+            )
+
+        saved_count = 0
+        if request.save_to_db:
+            saved_count = await mongo_repo.save_items(portal, items)
+
+        return {
+            "portal": portal,
+            "target": request.url or request.thread_id,
+            "count": len(items),
+            "saved_to_db": saved_count,
+            "items": [item.model_dump(mode="json") for item in items],
+        }
+    except Exception as exc:
+        logger.error(f"Error en scrape_direct para {portal}: {exc}")
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get(
+    "/portals/{portal}/status",
+    summary="Verifica la configuración y presencia de cookies de un portal",
+)
+async def get_portal_status(portal: str):
+    adapter = registry.get(portal)
+    if not adapter:
+        raise HTTPException(status_code=404, detail=f"Portal '{portal}' no encontrado")
+
+    cookies = CookieManager.load_cookies_for_portal(portal)
+    doc_count = await mongo_repo.count_items(portal)
+
+    return {
+        "portal": portal,
+        "base_url": adapter.base_url,
+        "concurrency_limit": settings.get_portal_limit(portal),
+        "has_cookies": bool(cookies),
+        "cookies_loaded": len(cookies),
+        "cookie_names": list(cookies.keys()),
+        "total_documents_in_db": doc_count,
+    }
+
+
+@app.get(
+    "/dataset/{portal}",
+    summary="Consulta los documentos guardados en MongoDB para un portal",
+)
+async def get_dataset(portal: str, limit: int = 50, skip: int = 0):
+    adapter = registry.get(portal)
+    if not adapter:
+        raise HTTPException(status_code=404, detail=f"Portal '{portal}' no encontrado")
+
+    docs = await mongo_repo.get_items(portal, limit=limit, skip=skip)
+    total = await mongo_repo.count_items(portal)
+
+    return {
+        "portal": portal,
+        "total": total,
+        "skip": skip,
+        "limit": limit,
+        "count": len(docs),
+        "documents": docs,
+    }
+
+
+@app.get(
+    "/dataset/{portal}/stats",
+    summary="Estadísticas de la colección en MongoDB para un portal",
+)
+async def get_dataset_stats(portal: str):
+    adapter = registry.get(portal)
+    if not adapter:
+        raise HTTPException(status_code=404, detail=f"Portal '{portal}' no encontrado")
+
+    total = await mongo_repo.count_items(portal)
+    latest_items = await mongo_repo.get_items(portal, limit=1)
+
+    latest_date = latest_items[0].get("scraped_at") if latest_items else None
+
+    return {
+        "portal": portal,
+        "total_documents": total,
+        "latest_scraped_at": latest_date,
+    }
 
 
 @app.get("/metrics", summary="Métricas de rendimiento y tiempos de respuesta")

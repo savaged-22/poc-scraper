@@ -35,6 +35,7 @@ services:
       DEFAULT_PORTAL_CONCURRENCY: 2
       SECRETS_DIR: /app/secrets/cookies
     volumes:
+      - ./app:/app/app
       - ./secrets:/app/secrets:ro
       - ./cookies.txt:/app/cookies.txt:ro
     depends_on:

@@ -3,6 +3,7 @@ from urllib.parse import urlparse
 from .base import BasePortalAdapter
 from .blackhatworld import BlackHatWorldAdapter
 from .cracked_st import CrackedStAdapter
+from .darknetarmy import DarknetArmyAdapter
 from .hard_tm import HardTmAdapter
 from .niflheim import NiflheimAdapter
 from .zxpk import ZxpkAdapter
@@ -57,4 +58,5 @@ registry.register(BlackHatWorldAdapter())
 registry.register(ZxpkAdapter())
 registry.register(HardTmAdapter())
 registry.register(CrackedStAdapter())
+registry.register(DarknetArmyAdapter())
 

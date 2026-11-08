@@ -123,12 +123,70 @@ class NiflheimAdapter(BasePortalAdapter):
 
         # 5. Artículos / Mensajes individuales del hilo
         articles = soup.find_all("article", class_="message")
-        for article in articles:
+        for idx, article in enumerate(articles):
             author = article.get("data-author")
             post_id = article.get("data-content")
 
+            # Autor y detalles de perfil
+            user_cell = article.select_one(".message-cell--user")
+            banners = []
+            user_stats = {}
+            if user_cell:
+                for b in user_cell.select(".userBanner, .message-userBanner"):
+                    btxt = b.get_text(strip=True)
+                    if btxt and btxt not in banners:
+                        banners.append(btxt)
+                for dl in user_cell.select("dl.pairs"):
+                    dt = dl.find("dt")
+                    dd = dl.find("dd")
+                    if dt and dd:
+                        key = dt.get_text(strip=True).lower().replace(" ", "_")
+                        user_stats[key] = dd.get_text(strip=True)
+
+            attribution = article.select_one(".message-attribution")
+            attr_text = attribution.get_text(" ", strip=True).lower() if attribution else ""
+            is_thread_author = bool(
+                article.select_one(".message-attribution-user--author, .is-author, .badge--highlighted")
+                or "thread author" in attr_text
+                or "автор темы" in attr_text
+                or (idx == 0)
+            )
+
+            # Bloques de Código dedicados (muestras de bases de datos, dumps, ejemplos)
+            code_blocks = []
+            for cb in article.select(".bbCodeBlock--code"):
+                code_el = cb.select_one(".bbCodeCode") or cb.select_one("pre, code")
+                if code_el:
+                    c_txt = code_el.get_text().strip()
+                    if c_txt and c_txt not in code_blocks:
+                        code_blocks.append(c_txt)
+
+            # Citas
+            quotes = []
+            for qb in article.select(".bbCodeBlock--quote"):
+                q_el = qb.select_one(".bbCodeBlock-content") or qb
+                q_txt = q_el.get_text().strip()
+                if q_txt and q_txt not in quotes:
+                    quotes.append(q_txt)
+
             body_el = article.find("div", class_="bbWrapper")
             post_text = body_el.get_text("\n", strip=True) if body_el else None
+
+            # Enlaces ricos
+            enlaces_vistos = []
+            rich_links = []
+            if body_el:
+                for a in body_el.find_all("a", href=True):
+                    href = a["href"].strip()
+                    txt = a.get_text(strip=True)
+                    if not href or href.startswith(("javascript:", "#")):
+                        continue
+                    if any(p in href for p in ["/bookmark", "/report", "/warn", "/history", "/reaction"]):
+                        continue
+                    full_href = urljoin(final_url, href)
+                    if full_href not in enlaces_vistos:
+                        enlaces_vistos.append(full_href)
+                        rich_links.append({"url": full_href, "text": txt or None})
 
             published_at = None
             time_el = article.find("time", class_="u-dt")
@@ -153,6 +211,15 @@ class NiflheimAdapter(BasePortalAdapter):
                 thread_id=thread_id,
                 post_id=post_id,
                 metadata={
+                    "is_op": (idx == 0),
+                    "is_thread_author": is_thread_author,
+                    "author_banners": banners,
+                    "author_stats": user_stats,
+                    "code_blocks": code_blocks,
+                    "quotes": quotes,
+                    "rich_links": rich_links,
+                    "links": enlaces_vistos,
+                    "link_count": len(enlaces_vistos),
                     "status_code": status_code,
                     "type": "forum_post",
                 },

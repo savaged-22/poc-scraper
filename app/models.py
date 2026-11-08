@@ -45,6 +45,13 @@ class ScrapeThreadRequest(BaseModel):
     thread_id: str = Field(min_length=1)
 
 
+class DirectScrapeRequest(BaseModel):
+    url: str | None = None
+    portal: str | None = None
+    thread_id: str | None = None
+    save_to_db: bool = True
+
+
 class ScrapedItem(BaseModel):
     portal: str
 

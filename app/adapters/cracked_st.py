@@ -1,9 +1,14 @@
 import asyncio
+from datetime import datetime
 import logging
 import re
 from urllib.parse import urljoin
 from bs4 import BeautifulSoup
-from dateutil import parser as date_parser
+
+try:
+    from dateutil import parser as date_parser
+except ImportError:
+    date_parser = None
 
 try:
     import cloudscraper
@@ -244,7 +249,10 @@ class CrackedStAdapter(BasePortalAdapter):
             if fecha_elem:
                 fecha_str = fecha_elem.get("title") or fecha_elem.get_text(strip=True)
                 try:
-                    fecha_dt = date_parser.parse(fecha_str)
+                    if date_parser:
+                        fecha_dt = date_parser.parse(fecha_str)
+                    else:
+                        fecha_dt = datetime.fromisoformat(fecha_str.replace("Z", "+00:00"))
                 except Exception:
                     pass
 
@@ -264,8 +272,22 @@ class CrackedStAdapter(BasePortalAdapter):
             texto_raw = ""
             texto_normalizado = ""
             enlaces = set()
+            rich_links = []
+            code_blocks = []
+            quotes = []
 
             if cuerpo_elem:
+                # Extraer bloques de código estructurados (MyBB .codeblock, pre, code)
+                for cb in cuerpo_elem.select(".codeblock, pre, code"):
+                    c_txt = cb.get_text().strip()
+                    if c_txt and c_txt not in code_blocks:
+                        code_blocks.append(c_txt)
+
+                for qb in cuerpo_elem.select("blockquote, .mycode_quote"):
+                    q_txt = qb.get_text().strip()
+                    if q_txt and q_txt not in quotes:
+                        quotes.append(q_txt)
+
                 cuerpo_soup = BeautifulSoup(str(cuerpo_elem), "html.parser")
                 for el in cuerpo_soup.select("script, style, noscript"):
                     el.decompose()
@@ -277,14 +299,20 @@ class CrackedStAdapter(BasePortalAdapter):
 
                 for a in cuerpo_soup.find_all("a", href=True):
                     href = a["href"].strip()
+                    txt = a.get_text(strip=True)
                     if href and not href.startswith("javascript:"):
                         full_href = urljoin(final_url, href)
-                        enlaces.add(full_href)
+                        if full_href not in enlaces:
+                            enlaces.add(full_href)
+                            rich_links.append({"url": full_href, "text": txt or None})
 
             # URLs en texto plano
             url_regex = r'https?://[^\s<>"]+|www\.[^\s<>"]+'
             for url_txt in re.findall(url_regex, texto_raw):
-                enlaces.add(url_txt.strip())
+                u_clean = url_txt.strip()
+                if u_clean not in enlaces:
+                    enlaces.add(u_clean)
+                    rich_links.append({"url": u_clean, "text": None})
 
             firma_texto = firma_elem.get_text(" ", strip=True) if firma_elem else ""
 
@@ -315,8 +343,8 @@ class CrackedStAdapter(BasePortalAdapter):
                 published_at=fecha_dt,
                 thread_id=thread_id,
                 post_id=post_id,
-                content_text=texto_normalizado,
-                content=texto_normalizado,
+                content_text=texto_raw,
+                content=texto_raw,
                 content_html=str(cuerpo_elem) if cuerpo_elem else None,
                 metadata={
                     "is_op": (index == 1),
@@ -325,9 +353,11 @@ class CrackedStAdapter(BasePortalAdapter):
                     "reputation": reputacion,
                     "likes": likes,
                     "signature": firma_texto,
-                    "raw_text": texto_raw,
-                    "text_length": len(texto_normalizado),
-                    "word_count": len(texto_normalizado.split()),
+                    "code_blocks": code_blocks,
+                    "quotes": quotes,
+                    "rich_links": rich_links,
+                    "text_length": len(texto_raw),
+                    "word_count": len(texto_raw.split()),
                     "links": list(enlaces),
                     "link_count": len(enlaces),
                     "mentions_telegram": mentions_telegram,
