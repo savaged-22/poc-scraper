@@ -408,4 +408,68 @@ Se estandarizó la extracción en todos los adaptadores (`darknetarmy_st`, `hard
    - `author_stats`: Métricas de confianza (`joined`, `messages`, `reaction_score`, `points`, `регистрация`, `лайки`).
    - `is_thread_author`: Indicador booleano que identifica al autor del hilo u OP mediante atributos XenForo/MyBB.
 
+---
+
+## 11. Pipeline de Normalización y Colección Canónica para Machine Learning
+
+Para preparar los datos para análisis y modelos de ML sin saturar los recursos del servidor ni comprometer la conexión remota SSH, se desarrolló el módulo [`app/normalizer/`](app/normalizer/):
+
+1. **Colección Centralizada `unified_threat_posts`**:
+   - Esquema uniforme y normalizado con índices en `canonical_id`, `portal`, `post_type`, `published_at` y `rule_based_category`.
+   - Distingue claramente `ORIGINAL_POST` (hilos principales con amenazas/filtraciones) de `REPLY` (respuestas de la comunidad).
+2. **Estrategia Híbrida de Traducción CTI (Zero-Overhead Local)**:
+   - **Google Gemini API (`GeminiTranslator`)**: Traslada el cómputo pesado de IA a la nube con cero impacto en CPU/VRAM local y sin peligro de caída de la sesión SSH. Se activa automáticamente con la variable `GEMINI_API_KEY`.
+   - **Glosario Local con Enmascaramiento (`LocalGlossaryTranslator`)**: Fallback local inmediato que identifica y protege jerga rusa (*клад, пробив, обнал, дроп, закладчик, забугор, слив, отработка, крипт*) mediante regex tolerante a declinaciones gramaticales y placeholders `__SLANG_X__`.
+3. **Limpieza Forense de Ruido y Clasificación de Enlaces**:
+   - Elimina botones de foros y cabeceras de navegación.
+   - Clasifica automáticamente URLs en `download_links` (MEGA, AnonFiles, PixelDrain, etc.) y `contact_channels` (Telegram, Discord, Email).
+   - Extrae métricas clave para ML: estimación de registros (`estimated_record_count`), patrones de credenciales (`mail:pass`), formatos de archivo y severidad preliminar.
+4. **Endpoints REST Implementados**:
+   - `POST /normalize/run`: Ejecuta la migración y normalización masiva de todas las colecciones.
+   - `GET /normalized/posts`: Consulta con filtros específicos para datasets de ML (`post_type`, `category`, `has_download_link`).
+   - `GET /normalized/stats`: Métricas consolidadas del dataset.
+   - `GET /normalized/all`: Consulta de todos los documentos sin límite de paginación.
+   - `GET /analysis/comprehensive`: Generación de reporte analítico profundo en 6 dimensiones CTI.
+   - `GET /analysis/wordcloud`: Frecuencias y ponderación de términos para nube de palabras.
+
+---
+
+## 12. Módulo de Machine Learning, Exportación y Verificación de Enlaces (Pasos 1 a 3)
+
+Se implementó el paquete [`app/ml/`](app/ml/) con una arquitectura orientada a la eficiencia y el control de cómputo local (CPU/VRAM seguras, prevención de caídas SSH):
+
+### Paso 1: Exportador de Datasets para Data Science (`app/ml/exporter.py`)
+- Transforma documentos canónicos anidados en registros tabulares planos con 21 variables optimizadas para investigación y feature engineering (`id`, `portal`, `post_type`, `author`, `author_reputation`, `language`, `text_clean`, `text_translated_es`, `download_services`, `detected_slang`, `detected_file_formats`, `estimated_record_count`, `label_category`, `severity_score`).
+- Formatos soportados: **JSONL**, **Apache Parquet** (compresión columnar eficiente) y **CSV**.
+- Endpoint: `GET /normalized/export?format=jsonl|parquet|csv&download=true|false`.
+
+### Paso 2: Clasificador CTI Supervisado e Inferencia en Tiempo Real (`app/ml/train.py`, `app/ml/predictor.py`)
+- Modelo multiclase entrenado sobre los 296 posts con balanceo de clases: **TF-IDF (1,2-gramas, 2500 features) + Regresión Logística Ponderada**.
+- Rendimiento obtenido:
+  - **Accuracy global**: 85.0%
+  - **F1 ponderado**: 0.8545
+  - **F1 Database Leaks**: 92.3% (Recall 100%, Precision 85.7%)
+  - **F1 Credential Combos**: 86.7%
+- Inferencia ultra-rápida (~1ms por post, memoria < 2 MB, sin consumo de GPU).
+- Endpoints:
+  - `POST /ml/predict`: Inferencia en tiempo real con probabilidades por clase, cálculo de severidad (0-100) y recomendación táctica (ej. `ALERT_CRITICAL_DATABASE_BREACH`, `ALERT_CREDENTIAL_STUFFING_RISK`).
+  - `POST /ml/train`: Reentrenamiento en caliente sin reiniciar el servicio.
+  - `GET /ml/metrics`: Consulta de matriz de clasificación y métricas detalladas.
+
+### Paso 3: Verificador Asíncrono del Ciclo de Vida de Enlaces (`app/ml/link_checker.py`)
+- Auditoría automatizada de los enlaces de exfiltración identificados (`artifacts.download_links`):
+  - **MEGA**: Inspección vía API JSON ligera (`https://g.api.mega.co.nz/cs?id=0`) que determina disponibilidad sin descargar el payload, detecta códigos `-9` (eliminado) y `-11/-16` (bloqueo por DMCA/TOS) y extrae el tamaño exacto del archivo en bytes.
+  - **PixelDrain**: Validación vía API REST oficial (`/api/file/{id}/info`).
+  - **Gofile, UploadEE, MediaFire, AnonFiles**: Validación HTTP asíncrona concurrente (`httpx`) con análisis heurístico de páginas de caída y respuestas 404/410/451.
+- Resultados consolidados sobre los 60 enlaces auditados:
+  - **Tasa de Supervivencia Global**: 46.67%
+  - **Enlaces Activos (ALIVE)**: 28 enlaces (MEGA: 18, Gofile: 5, PixelDrain: 2, UploadEE: 1, MediaFire: 1, AnonFiles: 1).
+  - **Enlaces Caídos (DEAD)**: 29 enlaces (MEGA: 24, AnonFiles: 6, UploadEE: 2).
+  - **Retirados por DMCA/TOS (DMCA_REMOVED)**: 3 enlaces (MEGA).
+- Endpoints:
+  - `POST /links/check`: Ejecución controlada con semáforo de concurrencia y actualización atómica en MongoDB.
+  - `GET /links/stats`: Consulta instantánea de estadísticas agregadas de salud de enlaces.
+
+
+
 

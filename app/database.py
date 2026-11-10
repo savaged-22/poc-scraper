@@ -209,6 +209,111 @@ class MongoRepository:
 
         return 0
 
+    def get_sync_db(self):
+        """
+        Retorna la base de datos sincrónica de PyMongo para operaciones de lote o migraciones.
+        """
+        self._init_client()
+        if self._sync_client:
+            return self._sync_client[settings.mongo_db_name]
+        try:
+            from pymongo import MongoClient
+            self._sync_client = MongoClient(settings.mongo_uri, serverSelectionTimeoutMS=2500)
+            return self._sync_client[settings.mongo_db_name]
+        except Exception as e:
+            logger.error(f"Error obteniendo sync DB: {e}")
+            return None
+
+    async def get_normalized_items(
+        self,
+        portal: str = None,
+        post_type: str = None,
+        category: str = None,
+        has_download_link: bool = None,
+        limit: int = 50,
+        skip: int = 0,
+    ) -> list[dict]:
+        """
+        Consulta documentos canónicos en la colección 'unified_threat_posts'.
+        """
+        if not self.enabled:
+            return []
+
+        filter_q = {}
+        if portal:
+            filter_q["portal"] = portal
+        if post_type:
+            filter_q["post_type"] = post_type
+        if category:
+            filter_q["ml_features.rule_based_category"] = category
+        if has_download_link is not None:
+            filter_q["ml_features.has_download_link"] = has_download_link
+
+        def _fetch():
+            db = self.get_sync_db()
+            if db is None:
+                return []
+            cursor = db["unified_threat_posts"].find(filter_q, {"_id": 0}).sort("temporal.published_at", -1)
+            if skip and skip > 0:
+                cursor = cursor.skip(skip)
+            if limit and limit > 0:
+                cursor = cursor.limit(limit)
+            return list(cursor)
+
+        return await asyncio.to_thread(_fetch)
+
+    async def count_normalized_items(self, filter_q: dict = None) -> int:
+        def _count():
+            db = self.get_sync_db()
+            if db is None:
+                return 0
+            return db["unified_threat_posts"].count_documents(filter_q or {})
+
+        return await asyncio.to_thread(_count)
+
+    async def get_normalized_stats(self) -> dict:
+        """
+        Genera métricas consolidadas sobre la colección 'unified_threat_posts'.
+        """
+        def _stats():
+            db = self.get_sync_db()
+            if db is None:
+                return {}
+            col = db["unified_threat_posts"]
+            total = col.count_documents({})
+
+            # Agregaciones rápidas
+            by_portal = {}
+            for row in col.aggregate([{"$group": {"_id": "$portal", "count": {"$sum": 1}}}]):
+                by_portal[row["_id"]] = row["count"]
+
+            by_post_type = {}
+            for row in col.aggregate([{"$group": {"_id": "$post_type", "count": {"$sum": 1}}}]):
+                by_post_type[row["_id"]] = row["count"]
+
+            by_category = {}
+            for row in col.aggregate([{"$group": {"_id": "$ml_features.rule_based_category", "count": {"$sum": 1}}}]):
+                by_category[row["_id"]] = row["count"]
+
+            by_lang = {}
+            for row in col.aggregate([{"$group": {"_id": "$content.language", "count": {"$sum": 1}}}]):
+                by_lang[row["_id"]] = row["count"]
+
+            with_download = col.count_documents({"ml_features.has_download_link": True})
+            with_code = col.count_documents({"ml_features.has_code_block": True})
+
+            return {
+                "total_documents": total,
+                "with_download_link": with_download,
+                "with_code_block": with_code,
+                "by_portal": by_portal,
+                "by_post_type": by_post_type,
+                "by_category": by_category,
+                "by_language": by_lang,
+            }
+
+        return await asyncio.to_thread(_stats)
+
 
 # Instancia global del repositorio
 mongo_repo = MongoRepository()

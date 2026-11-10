@@ -116,3 +116,15 @@ class SearchJob(BaseModel):
     failed_tasks: int = 0
 
     tasks: list[str] = Field(default_factory=list)
+
+
+class MLPredictRequest(BaseModel):
+    text: str = Field(min_length=1, description="Texto o contenido de la publicación a analizar")
+    title: str = Field(default="", description="Título del hilo o post")
+
+
+class LinkCheckRequest(BaseModel):
+    limit: int | None = Field(default=None, description="Límite máximo de enlaces a auditar")
+    portal: str | None = Field(default=None, description="Filtrar por portal específico")
+    force_recheck: bool = Field(default=False, description="Forzar re-verificación de enlaces ya comprobados")
+

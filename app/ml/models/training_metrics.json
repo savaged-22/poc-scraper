@@ -1,0 +1,61 @@
+{
+  "status": "trained",
+  "model_file": "/app/app/ml/models/cti_classifier.joblib",
+  "total_samples": 296,
+  "train_samples": 236,
+  "test_samples": 60,
+  "classes": [
+    "COMMUNITY_REPLY",
+    "CREDENTIAL_COMBO",
+    "DATABASE_LEAK",
+    "GENERAL_UNDERGROUND",
+    "TOOL_OR_EXPLOIT"
+  ],
+  "accuracy": 0.85,
+  "weighted_f1": 0.8545,
+  "detailed_metrics": {
+    "COMMUNITY_REPLY": {
+      "precision": 0.5555555555555556,
+      "recall": 0.8333333333333334,
+      "f1-score": 0.6666666666666666,
+      "support": 6.0
+    },
+    "CREDENTIAL_COMBO": {
+      "precision": 1.0,
+      "recall": 0.7647058823529411,
+      "f1-score": 0.8666666666666667,
+      "support": 17.0
+    },
+    "DATABASE_LEAK": {
+      "precision": 0.8571428571428571,
+      "recall": 1.0,
+      "f1-score": 0.9230769230769231,
+      "support": 6.0
+    },
+    "GENERAL_UNDERGROUND": {
+      "precision": 0.9,
+      "recall": 0.9,
+      "f1-score": 0.9,
+      "support": 30.0
+    },
+    "TOOL_OR_EXPLOIT": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1-score": 0.0,
+      "support": 1.0
+    },
+    "accuracy": 0.85,
+    "macro avg": {
+      "precision": 0.6625396825396825,
+      "recall": 0.6996078431372549,
+      "f1-score": 0.6712820512820513,
+      "support": 60.0
+    },
+    "weighted avg": {
+      "precision": 0.8746031746031746,
+      "recall": 0.85,
+      "f1-score": 0.8545299145299146,
+      "support": 60.0
+    }
+  }
+}
