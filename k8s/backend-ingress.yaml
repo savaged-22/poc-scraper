@@ -1,0 +1,18 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: poc-scraper-ingress
+  namespace: poc-scraper
+  annotations:
+    tailscale.com/funnel: "true"
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: poc-scraper-service
+      port:
+        number: 8300
+  tls:
+    - hosts:
+        - poc-scraper
+

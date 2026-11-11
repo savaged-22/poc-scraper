@@ -1,0 +1,151 @@
+name: Deploy poc-scraper production
+
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: poc-scraper-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  deploy:
+    name: Build and deploy to production
+    runs-on:
+      - self-hosted
+      - linux
+      - x64
+
+    env:
+      NAMESPACE: poc-scraper
+      IMAGE: ghcr.io/${{ github.repository }}:${{ github.sha }}
+
+    steps:
+      # ---------------------------------------------------------
+      # CHECKOUT
+      # ---------------------------------------------------------
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ---------------------------------------------------------
+      # DOCKER IMAGE BUILD & PUSH (GHCR)
+      # ---------------------------------------------------------
+      - name: Normalize image name
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
+          IMAGE_LATEST="ghcr.io/${GITHUB_REPOSITORY,,}:latest"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "IMAGE_LATEST=$IMAGE_LATEST" >> "$GITHUB_ENV"
+          echo "Deploying $IMAGE"
+
+      - name: Login to GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io \
+            -u "${{ github.actor }}" \
+            --password-stdin
+
+      - name: Build image
+        run: |
+          docker build \
+            -t "$IMAGE" \
+            -t "$IMAGE_LATEST" \
+            .
+
+      - name: Push image
+        run: |
+          docker push "$IMAGE"
+          docker push "$IMAGE_LATEST"
+
+      # ---------------------------------------------------------
+      # KUBERNETES SETUP
+      # ---------------------------------------------------------
+      - name: Verify Kubernetes access
+        run: |
+          kubectl cluster-info
+          kubectl get nodes
+
+      - name: Ensure Namespace
+        run: |
+          kubectl apply -f k8s/namespace.yaml
+
+      - name: Create/update GHCR pull secret
+        run: |
+          kubectl create secret docker-registry ghcr-pull-secret \
+            -n "$NAMESPACE" \
+            --docker-server=ghcr.io \
+            --docker-username="${{ github.actor }}" \
+            --docker-password="${{ secrets.GITHUB_TOKEN }}" \
+            --dry-run=client \
+            -o yaml | kubectl apply -f -
+
+      - name: Apply Secrets
+        run: |
+          kubectl apply -f k8s/mongodb-secret.yaml
+          kubectl apply -f k8s/backend-secret.yaml
+
+      # ---------------------------------------------------------
+      # MONGODB DEPLOYMENT
+      # ---------------------------------------------------------
+      - name: Apply MongoDB
+        run: |
+          kubectl apply -f k8s/mongodb-service.yaml
+          kubectl apply -f k8s/mongodb-statefulset.yaml
+
+      - name: Wait for MongoDB
+        run: |
+          kubectl rollout status \
+            statefulset/mongodb-scraper \
+            -n "$NAMESPACE" \
+            --timeout=4m
+
+      # ---------------------------------------------------------
+      # BACKEND API & TAILSCALE INGRESS
+      # ---------------------------------------------------------
+      - name: Apply Backend & Ingress
+        run: |
+          kubectl apply -f k8s/backend-service.yaml
+          kubectl apply -f k8s/backend-deployment.yaml
+          kubectl apply -f k8s/backend-ingress.yaml
+
+      - name: Update backend image
+        run: |
+          kubectl set image \
+            deployment/poc-scraper-backend \
+            poc-scraper-api="$IMAGE" \
+            -n "$NAMESPACE"
+
+      - name: Wait for backend rollout
+        run: |
+          kubectl rollout status \
+            deployment/poc-scraper-backend \
+            -n "$NAMESPACE" \
+            --timeout=4m
+
+      # ---------------------------------------------------------
+      # STATUS
+      # ---------------------------------------------------------
+      - name: Production status
+        run: |
+          echo "=== PODS ==="
+          kubectl get pods -n "$NAMESPACE" -o wide
+
+          echo
+          echo "=== SERVICES ==="
+          kubectl get svc -n "$NAMESPACE"
+
+          echo
+          echo "=== INGRESS (TAILSCALE FUNNEL) ==="
+          kubectl get ingress -n "$NAMESPACE"
+
+          echo
+          echo "=== IMAGE DEPLOYED ==="
+          kubectl get deployment poc-scraper-backend \
+            -n "$NAMESPACE" \
+            -o jsonpath='{.spec.template.spec.containers[0].image}'
+          echo
+

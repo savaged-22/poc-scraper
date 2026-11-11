@@ -1,0 +1,77 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poc-scraper-backend
+  namespace: poc-scraper
+  labels:
+    app: poc-scraper-api
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: poc-scraper-api
+  template:
+    metadata:
+      labels:
+        app: poc-scraper-api
+    spec:
+      imagePullSecrets:
+        - name: ghcr-pull-secret
+      containers:
+        - name: poc-scraper-api
+          image: ghcr.io/savaged-22/poc-scraper:placeholder
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8300
+              protocol: TCP
+          env:
+            - name: APP_NAME
+              value: "poc-scraper-k8s"
+            - name: MONGO_URI
+              valueFrom:
+                secretKeyRef:
+                  name: poc-scraper-backend-secret
+                  key: MONGO_URI
+            - name: MONGO_DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: poc-scraper-backend-secret
+                  key: MONGO_DB_NAME
+            - name: MONGO_ENABLED
+              value: "true"
+            - name: GLOBAL_CONCURRENCY
+              value: "8"
+            - name: DEFAULT_PORTAL_CONCURRENCY
+              value: "2"
+            - name: SECRETS_DIR
+              value: "/app/secrets/cookies"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8300
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 4
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8300
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+
