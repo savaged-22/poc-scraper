@@ -470,6 +470,31 @@ Se implementó el paquete [`app/ml/`](app/ml/) con una arquitectura orientada a 
   - `POST /links/check`: Ejecución controlada con semáforo de concurrencia y actualización atómica en MongoDB.
   - `GET /links/stats`: Consulta instantánea de estadísticas agregadas de salud de enlaces.
 
+---
+
+## 13. Despliegue en Kubernetes (K3s), CI/CD con GHCR y Exposición con Tailscale Funnel
+
+El sistema se migró a producción en **Kubernetes (k3s)** bajo el namespace `poc-scraper`:
+
+1. **Persistencia y Base de Datos**:
+   - `mongodb-scraper`: StatefulSet MongoDB 7.0 con volumen persistente de 10GB (`local-path-provisioner`).
+   - Migración automática de datos ejecutada desde Docker (`poc_scraper_db`) hacia K8s mediante [`scripts/migrate_mongo_to_k8s.sh`](scripts/migrate_mongo_to_k8s.sh), preservando los 296 posts unificados y sus métricas CTI.
+2. **Empaquetado y CI/CD**:
+   - Pipeline de GitHub Actions ([`.github/workflows/deploy-production.yml`](.github/workflows/deploy-production.yml)) ejecutado en el runner self-hosted `aaghp-14server`.
+   - Compilación y publicación automática en **GitHub Packages (GHCR)**: `ghcr.io/savaged-22/poc-scraper:<sha>` y `:latest`.
+3. **Exposición Nativa vía Tailscale Kubernetes Operator (Directo al Pod/Servicio)**:
+   - Se instaló el **Tailscale Kubernetes Operator** en este cluster K3s (`kube-system/tailscale-operator`), autenticado mediante OAuth Client con permisos completos y tag `tag:k8s-operator`.
+   - Se configuró el recurso Ingress nativo [`k8s/backend-ingress.yaml`](k8s/backend-ingress.yaml) con `ingressClassName: tailscale` y la anotación `tailscale.com/funnel: "true"`.
+   - El operador aprovisionó automáticamente el pod proxy `ts-poc-scraper-ingress`, emitió el certificado SSL oficial de **Let's Encrypt** y publicó el nodo en MagicDNS sin requerir ninguna authKey manual.
+   - **URL Pública y Directa del Servicio**:
+     - Endpoint Base: `https://poc-scraper.tail09c500.ts.net/`
+     - Health check: `https://poc-scraper.tail09c500.ts.net/health`
+     - Métricas de Inteligencia: `https://poc-scraper.tail09c500.ts.net/normalized/stats`
+     - Inferencia ML en tiempo real: `POST https://poc-scraper.tail09c500.ts.net/ml/predict`
+     - Supervivencia de Enlaces CTI: `https://poc-scraper.tail09c500.ts.net/links/stats`
+     - Descarga de Datasets: `https://poc-scraper.tail09c500.ts.net/normalized/export?format=jsonl`
+
+
 
 
 

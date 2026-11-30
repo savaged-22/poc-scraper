@@ -16,8 +16,13 @@ trap "echo '[*] Cerrando port-forward (PID: $PF_PID)...'; kill $PF_PID 2>/dev/nu
 
 sleep 2
 
+PYTHON_BIN="/home/savaged22/tools/tools_env/bin/python"
+if [ ! -f "$PYTHON_BIN" ]; then
+  PYTHON_BIN="python3"
+fi
+
 echo "[*] Iniciando copia de colecciones desde Docker (27019) a K8s ($LOCAL_PORT)..."
-python3 "$(dirname "$0")/migrate_to_k8s.py" \
+"$PYTHON_BIN" "$(dirname "$0")/migrate_to_k8s.py" \
   --source "mongodb://localhost:27019/scraper_db" \
   --target "mongodb://scraper_admin:scraper_secure_pass_2026@127.0.0.1:$LOCAL_PORT/scraper_db?authSource=admin"
 
